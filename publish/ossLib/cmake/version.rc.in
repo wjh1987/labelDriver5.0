@@ -1,0 +1,21 @@
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION ${OSS_VERSION_MAJOR},${OSS_VERSION_MINOR},${OSS_VERSION_PATCH},${OSS_VERSION_TWEAK}
+PRODUCTVERSION ${OSS_VERSION_MAJOR},${OSS_VERSION_MINOR},${OSS_VERSION_PATCH},${OSS_VERSION_TWEAK}
+ 
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "${OSS_TARGET_NAME}"
+            VALUE "FileVersion", "${OSS_VERSION_MAJOR}.${OSS_VERSION_MINOR}.${OSS_VERSION_PATCH}.${OSS_VERSION_TWEAK}"
+            VALUE "InternalName", "${OSS_TARGET_NAME}"
+            VALUE "LegalCopyright", "Copyright (C) ${OSS_COMPANY_NAME}."
+            VALUE "OriginalFilename", "${OSS_TARGET_NAME}"
+            VALUE "ProductName", "${OSS_TARGET_NAME}"
+			VALUE "ProductVersion", "${OSS_VERSION_MAJOR}.${OSS_VERSION_MINOR}.${OSS_VERSION_PATCH}.${OSS_VERSION_TWEAK}"
+        END
+    END
+END

@@ -1,0 +1,34 @@
+﻿cmake_minimum_required(VERSION 3.10)
+
+
+set(thirdParty $ENV{LD_PUBLISH})
+set(QT_PATH $ENV{QT_PATH})
+set(CMAKE_PREFIX_PATH $ENV{QT_PATH})
+
+include(${thirdParty}/ossLib/cmake/env.cmake)
+
+include_directories(${thirdParty}/ossLib/inc)
+include_directories(${thirdParty}/labelDriver/include)
+
+link_directories(${thirdParty}/ossLib/lib/${os}/${platform})
+link_directories(${thirdParty}/labelDriver/lib/${os}/${platform})
+
+add_definitions(-D_USRDLL)
+
+
+#去掉debug的d后缀
+set(CMAKE_DEBUG_POSTFIX "d")
+
+set(LABEL_DRV_LIBS optimized labelDriver  debug labelDriverd)
+
+link_libraries(${LABEL_DRV_LIBS} )
+#请在依赖本cmake的地方增加如下语句，放在add_executable后面
+#target_link_libraries(${PROJECT_NAME} PRIVATE 
+#				optimized labelDriver labelUi
+#				debug labelDriverd labelUid)
+
+
+
+
+
+

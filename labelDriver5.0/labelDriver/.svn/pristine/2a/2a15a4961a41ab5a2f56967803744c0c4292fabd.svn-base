@@ -1,0 +1,45 @@
+﻿#pragma once
+#include "labelUiBase.hpp"
+#include <QTabWidget >
+#include <QMouseEvent>
+#include <QFocusEvent>
+#include <QPushButton>
+#include <qlineedit.h>
+#include <QLabel>
+#include <qcheckbox.h>
+
+//division
+class CheckBox : public LabelUiBase
+{
+public:
+	CheckBox(QWidget* pParentDdfwUi, LabelDeviceBase* pParentDevice);
+	virtual ~CheckBox();
+
+	/**
+	 *      初始化实例的方法
+	 */
+	virtual bool DeviceInit(OssJson& initJson) override;
+
+	/**
+   *      逆初始化方法
+   */
+	virtual bool DeviceDeinit() override;
+
+protected:
+	/**
+	 *      窗口改变尺寸
+	 */
+	virtual void resizeEvent(QResizeEvent* event) override;
+
+public:
+	
+
+	//声明消息映射表
+	DECLARE_OSS_MESSAGE_MAP()
+
+
+private:
+	QCheckBox* m_checkBox = nullptr;
+};
+
+

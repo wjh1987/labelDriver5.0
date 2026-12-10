@@ -1,0 +1,18 @@
+# CMake / build output (created by build-debug.ps1)
+/build/
+
+# labelDriver build & runtime output
+/labelDriver5.0/labelDriver/build/
+/labelDriver5.0/labelDriver/bin/
+
+# IDE / temp
+.vs/
+*.user
+*.suo
+*.VC.db
+*.opendb
+enc_temp_folder/
+
+# OS
+Thumbs.db
+.DS_Store

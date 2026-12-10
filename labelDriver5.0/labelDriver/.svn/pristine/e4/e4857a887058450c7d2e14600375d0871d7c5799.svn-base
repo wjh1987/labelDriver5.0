@@ -1,0 +1,11 @@
+﻿<!--主配置程序 
+	默认值规则：
+				如果没有指定ID，ID默认为标签的ID，如果发现重复则ID相同。	
+-->
+<backend>
+	<logFile id="logFile" logPath="./log" fileNumMax=10 fileMaxSize=1001024></logFile>
+	<jpgDecoder id="jpgDecoder"></jpgDecoder>
+</backend>
+<ui>
+	<fileScan id="fileScan" title="fileScan"></fileScan>
+</ui>

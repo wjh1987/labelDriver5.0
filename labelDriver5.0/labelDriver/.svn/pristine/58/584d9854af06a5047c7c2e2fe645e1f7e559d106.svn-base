@@ -1,0 +1,101 @@
+﻿#pragma once
+
+#include <QOpenGLWidget>
+#include <QOpenGLFunctions_3_3_Core>
+#include <QOpenGLShaderProgram>
+#include <QOpenGLVertexArrayObject>
+#include <QOpenGLBuffer>
+#include <QVector3D>
+#include <QQuaternion>
+#include <QPoint>
+#include <vector>
+#include <algorithmBase/triangle.h>
+#include <algorithmBase/lineSegment.h>
+#include <algorithmBase/point3d.h>
+
+/**
+ * 3D 显示控件：显示三角面模型、线段与点
+ * 左键拖动旋转（轨迹球），中键拖动平移，滚轮缩放
+ */
+class Model3DWidget : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core
+{
+	Q_OBJECT
+
+public:
+	explicit Model3DWidget(QWidget* parent = nullptr);
+	~Model3DWidget() override;
+
+	/**
+	 * 加载 STL 模型
+	 */
+	bool loadModel(const QString& filePath, QString* errMsg = nullptr);
+
+	/**
+	 * 追加加载 PLY 线段与点（可多次调用）
+	 */
+	bool appendSegments(const QString& filePath, QString* errMsg = nullptr);
+
+	/**
+	 * 清空所有数据
+	 */
+	void clearAll();
+
+	/**
+	 * 设置是否显示三角面模型的边线（不影响单独加载的线段）
+	 */
+	void setShowModelEdges(bool show);
+
+protected:
+	void initializeGL() override;
+	void resizeGL(int w, int h) override;
+	void paintGL() override;
+
+	void mousePressEvent(QMouseEvent* event) override;
+	void mouseMoveEvent(QMouseEvent* event) override;
+	void mouseReleaseEvent(QMouseEvent* event) override;
+	void mouseDoubleClickEvent(QMouseEvent* event) override;
+	void wheelEvent(QWheelEvent* event) override;
+
+private:
+	void uploadAll();
+	void resetView();
+	void updateBoundingBox();
+	QVector3D mapToSphere(const QPoint& pos) const;
+	bool pickModelPoint(const QPoint& pos, QVector3D& point) const;
+
+	// 几何数据
+	std::vector<ld::Triangle3D> m_triangles;
+	std::vector<ld::LineSegment> m_segments;
+	std::vector<ld::Point3D> m_points;
+
+	QVector3D m_bboxMin;
+	QVector3D m_bboxMax;
+	bool m_hasBbox = false;
+	bool m_needUpload = false;
+	bool m_showModelEdges = false;
+
+	// OpenGL 资源
+	QOpenGLShaderProgram m_modelProgram;
+	QOpenGLShaderProgram m_simpleProgram;
+	QOpenGLVertexArrayObject m_modelVao;
+	QOpenGLVertexArrayObject m_lineVao;
+	QOpenGLVertexArrayObject m_pointVao;
+	QOpenGLBuffer m_modelPosVbo;
+	QOpenGLBuffer m_modelNormalVbo;
+	QOpenGLBuffer m_lineVbo;
+	QOpenGLBuffer m_pointVbo;
+	bool m_glReady = false;
+
+	// 相机
+	float m_distance = 100.0f;
+	QVector3D m_center = QVector3D(0.0f, 0.0f, 0.0f);
+	QQuaternion m_rotation;
+	QPoint m_lastMouse;
+	QVector3D m_lastSphere;
+	bool m_rotating = false;
+	bool m_panning = false;
+
+	// 坐标轴资源
+	QOpenGLVertexArrayObject m_axisVao;
+	QOpenGLBuffer m_axisVbo;
+};

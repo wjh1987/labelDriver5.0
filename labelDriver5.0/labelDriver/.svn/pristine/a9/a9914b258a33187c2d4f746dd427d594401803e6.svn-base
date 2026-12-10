@@ -1,0 +1,21 @@
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 5,0,0,0
+PRODUCTVERSION 5,0,0,0
+ 
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "logView.ui"
+            VALUE "FileVersion", "5.0.0.0"
+            VALUE "InternalName", "logView.ui"
+            VALUE "LegalCopyright", "Copyright (C) logView."
+            VALUE "OriginalFilename", "logView.ui"
+            VALUE "ProductName", "logView.ui"
+			VALUE "ProductVersion", "5.0.0.0"
+        END
+    END
+END

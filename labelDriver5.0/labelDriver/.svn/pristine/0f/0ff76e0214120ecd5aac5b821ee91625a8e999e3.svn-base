@@ -1,0 +1,23 @@
+﻿#pragma once
+
+#include <QString>
+#include <vector>
+
+/**
+ * STL 网格数据（三角面片，面法线）
+ */
+struct StlMesh
+{
+	std::vector<float> vertices;	// 每个三角形3个顶点，按 x,y,z 顺序连续存储
+	std::vector<float> normals;		// 每个顶点一个法线，与 vertices 一一对应
+	int triangleCount = 0;
+};
+
+/**
+ * 加载 STL 文件（自动识别二进制/ASCII）
+ *@filePath		文件路径
+ *@mesh			输出网格数据
+ *@errMsg			失败原因
+ *@return		成功返回 true
+ */
+bool loadStl(const QString& filePath, StlMesh& mesh, QString* errMsg = nullptr);

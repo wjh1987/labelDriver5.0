@@ -1,0 +1,21 @@
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 5,0,0,0
+PRODUCTVERSION 5,0,0,0
+ 
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "labelDeviceView"
+            VALUE "FileVersion", "5.0.0.0"
+            VALUE "InternalName", "labelDeviceView"
+            VALUE "LegalCopyright", "Copyright (C) labelDeviceView."
+            VALUE "OriginalFilename", "labelDeviceView"
+            VALUE "ProductName", "labelDeviceView"
+			VALUE "ProductVersion", "5.0.0.0"
+        END
+    END
+END

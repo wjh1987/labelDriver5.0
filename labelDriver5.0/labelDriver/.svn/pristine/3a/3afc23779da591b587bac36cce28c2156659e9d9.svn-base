@@ -1,0 +1,113 @@
+﻿// ./about/About.cpp : 实现文件
+//
+#include "comboBox.h"
+#include <ossDir.h>
+#include <ossDll.h>
+#include <ossString.h>
+#include <ossList.h>
+#include <QPainter>
+#include "labelDeviceBase.hpp"
+
+
+ComboBox::ComboBox(QWidget* pParentDdfwUi, LabelDeviceBase* pParentDevice)
+    :LabelUiBase(pParentDdfwUi, pParentDevice)
+{
+	m_comboBox = new QComboBox(this);
+
+	//QObject::connect(m_button, SIGNAL(clicked()), this, SLOT(OnClicked()));
+}
+
+ComboBox::~ComboBox()
+{
+	//不能删除
+	//m_comboBox
+}
+
+
+/**
+	 *      初始化实例的方法
+	 */
+bool ComboBox::DeviceInit(OssJson& initJson)
+{
+	if (!LabelUiBase::DeviceInit(initJson))
+	{
+		return false;
+	}
+
+	OssJson& options = initJson["option"];
+	char acText[100];
+	OssGetProfileByJson(initJson, "text", "click", acText, sizeof(acText));
+	//m_button->setText(acText);
+
+	if (!LabelUiBase::DeviceInit(initJson))
+	{
+		return false;
+	}
+
+	return true;
+}
+
+/**
+*      逆初始化方法
+*/
+bool ComboBox::DeviceDeinit()
+{
+	return LabelUiBase::DeviceDeinit();
+}
+
+/**
+	 *      开始主线程
+	*/
+bool ComboBox::DeviceStart()
+{
+	return LabelUiBase::DeviceStart();
+}
+
+/**
+ *      停止主线程
+*/
+bool ComboBox::DeviceStop()
+{
+	return LabelUiBase::DeviceStop();
+}
+
+/**
+	 *      窗口改变尺寸
+	 */
+void ComboBox::resizeEvent(QResizeEvent* event)
+{
+	int cx = width();
+	int cy = height();
+
+	//if (m_childList.size() == 0 || cx <= 0 || cy <= 0)
+	//{
+	//	return;
+	//}
+
+	////scroll bar
+	//bool scrollBar = m_property["scrollBar"].asBool();
+
+	//if (scrollBar)
+	//{
+	//	adjustSubWidgetByScroll(cx,cy);
+	//}
+	//else
+	//{
+	//	adjustSubWidgetByFixed(cx,cy);
+	//}
+
+	
+}
+
+static OssVersion g_version={
+	"V5.0.0.0",
+	"VerticalBox",
+	"wmissing",
+	__DATE__" " __TIME__,
+	"upgrade to labelDriver5.0.wjh 2026.12.6\n"
+	"create tab ui driver wmissing 2023.10.22\n"   //不能加逗号，多次信息一次增加
+	"\n\n"
+};
+
+LABEL_UI_ENTRY(ComboBox)
+

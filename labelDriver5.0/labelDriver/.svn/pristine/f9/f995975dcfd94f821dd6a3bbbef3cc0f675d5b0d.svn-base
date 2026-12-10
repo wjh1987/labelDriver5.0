@@ -1,0 +1,21 @@
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 5,0,0,0
+PRODUCTVERSION 5,0,0,0
+ 
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "about.ui"
+            VALUE "FileVersion", "5.0.0.0"
+            VALUE "InternalName", "about.ui"
+            VALUE "LegalCopyright", "Copyright (C) aboutLabelDriver."
+            VALUE "OriginalFilename", "about.ui"
+            VALUE "ProductName", "about.ui"
+			VALUE "ProductVersion", "5.0.0.0"
+        END
+    END
+END

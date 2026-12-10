@@ -1,0 +1,156 @@
+﻿#include "plyLoader.h"
+
+#include <QFile>
+#include <QByteArray>
+#include <QList>
+#include <cstdio>
+#include <cstring>
+
+namespace
+{
+	void setError(QString* errMsg, const QString& msg)
+	{
+		if (errMsg)
+		{
+			*errMsg = msg;
+		}
+	}
+
+	// 从一行中按空白分隔读取浮点数
+	int readFloats(const QByteArray& line, float* out, int maxCount)
+	{
+		int count = 0;
+		const char* p = line.constData();
+		while (count < maxCount)
+		{
+			char* end = nullptr;
+			float value = static_cast<float>(strtod(p, &end));
+			if (end == p)
+			{
+				break;
+			}
+			out[count++] = value;
+			p = end;
+		}
+		return count;
+	}
+
+	// 从一行中按空白分隔读取整数
+	int readInts(const QByteArray& line, unsigned int* out, int maxCount)
+	{
+		int count = 0;
+		const char* p = line.constData();
+		while (count < maxCount)
+		{
+			char* end = nullptr;
+			long value = strtol(p, &end, 10);
+			if (end == p)
+			{
+				break;
+			}
+			out[count++] = static_cast<unsigned int>(value);
+			p = end;
+		}
+		return count;
+	}
+}
+
+bool loadPly(const QString& filePath, PlyData& data, QString* errMsg)
+{
+	data = PlyData();
+
+	QFile file(filePath);
+	if (!file.open(QIODevice::ReadOnly))
+	{
+		setError(errMsg, QStringLiteral("无法打开PLY文件: %1").arg(filePath));
+		return false;
+	}
+	QByteArray content = file.readAll();
+	file.close();
+
+	QList<QByteArray> lines = content.split('\n');
+	int lineIndex = 0;
+
+	// 解析文件头
+	if (lineIndex >= lines.size() || lines.at(lineIndex).trimmed() != "ply")
+	{
+		setError(errMsg, QStringLiteral("不是有效的PLY文件: %1").arg(filePath));
+		return false;
+	}
+	++lineIndex;
+
+	bool asciiFormat = false;
+	int vertexCount = 0;
+	int edgeCount = 0;
+
+	for (; lineIndex < lines.size(); ++lineIndex)
+	{
+		QByteArray line = lines.at(lineIndex).trimmed();
+		if (line == "end_header")
+		{
+			++lineIndex;
+			break;
+		}
+		if (line.startsWith("format"))
+		{
+			asciiFormat = line.contains("ascii");
+		}
+		else if (line.startsWith("element vertex"))
+		{
+			sscanf_s(line.constData(), "element vertex %d", &vertexCount);
+		}
+		else if (line.startsWith("element edge"))
+		{
+			sscanf_s(line.constData(), "element edge %d", &edgeCount);
+		}
+	}
+
+	if (!asciiFormat)
+	{
+		setError(errMsg, QStringLiteral("仅支持 ASCII 格式的PLY文件: %1").arg(filePath));
+		return false;
+	}
+
+	// 读取顶点
+	data.vertices.reserve(static_cast<size_t>(vertexCount) * 3);
+	for (int i = 0; i < vertexCount && lineIndex < lines.size(); ++i, ++lineIndex)
+	{
+		float xyz[3] = { 0.0f, 0.0f, 0.0f };
+		QByteArray line = lines.at(lineIndex).trimmed();
+		if (line.isEmpty())
+		{
+			--i;
+			continue;
+		}
+		if (readFloats(line, xyz, 3) < 3)
+		{
+			setError(errMsg, QStringLiteral("PLY顶点数据解析失败，行: %1").arg(lineIndex + 1));
+			return false;
+		}
+		data.vertices.push_back(xyz[0]);
+		data.vertices.push_back(xyz[1]);
+		data.vertices.push_back(xyz[2]);
+	}
+
+	// 读取边（每行两个顶点索引）
+	data.edges.reserve(static_cast<size_t>(edgeCount) * 2);
+	for (int i = 0; i < edgeCount && lineIndex < lines.size(); ++i, ++lineIndex)
+	{
+		unsigned int pair[2] = { 0, 0 };
+		QByteArray line = lines.at(lineIndex).trimmed();
+		if (line.isEmpty())
+		{
+			--i;
+			continue;
+		}
+		if (readInts(line, pair, 2) < 2)
+		{
+			setError(errMsg, QStringLiteral("PLY边数据解析失败，行: %1").arg(lineIndex + 1));
+			return false;
+		}
+		data.edges.push_back(pair[0]);
+		data.edges.push_back(pair[1]);
+	}
+
+	return true;
+}
