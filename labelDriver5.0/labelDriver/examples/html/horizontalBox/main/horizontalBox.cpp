@@ -100,7 +100,7 @@ void HorizontalBox::adjustSubWidgetByFixed(int cx, int cy)
 	{
 		const OssJson& property = m_childList[i]->GetProperty();
 		const char* show = property["show"].asCString();
-		if (strcmp(show, "hidden") == 0)
+		if (show != nullptr && strcmp(show, "hidden") == 0)
 		{
 			//隐藏项不参与分配
 			isFixed[i] = true;

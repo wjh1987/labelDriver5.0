@@ -14,6 +14,15 @@
 #include <QFont>
 #include <QThread>
 #include <QOpenGLContext>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QUrl>
+#include <QFileInfo>
+#include <QDir>
+#include <QRegularExpression>
+#include <QStringList>
 #include <QtMath>
 #include <cstdio>
 
@@ -153,6 +162,25 @@ Model3DWidget::Model3DWidget(LabelUiBase* ownerUi, QWidget* parent)
 	m_view = new Model3DView(ownerUi);
 	m_container = QWidget::createWindowContainer(m_view, this);
 	m_container->setGeometry(rect());
+
+	//GL 窗口本身不支持拖拽事件，由容器接收后转发
+	m_container->installEventFilter(this);
+
+	//默认不接收文件拖拽，只有 cfg 的 drag 属性为 true 时才打开
+	setDragEnabled(false);
+
+	//分组变化信号转发给外部
+	connect(m_view, &Model3DView::groupsChanged, this, &Model3DWidget::groupsChanged);
+}
+
+void Model3DWidget::setDragEnabled(bool enabled)
+{
+	m_dragEnabled = enabled;
+	setAcceptDrops(enabled);
+	if (m_container != nullptr)
+	{
+		m_container->setAcceptDrops(enabled);
+	}
 }
 
 Model3DWidget::~Model3DWidget()
@@ -171,14 +199,16 @@ void Model3DWidget::resizeEvent(QResizeEvent* event)
 	}
 }
 
-bool Model3DWidget::loadModel(const QString& filePath, QString* errMsg)
+bool Model3DWidget::loadStlModel(const QString& filePath, QString* errMsg
+	, int parentId, int* outGroupId)
 {
-	return m_view ? m_view->loadModel(filePath, errMsg) : false;
+	return m_view ? m_view->loadStlModel(filePath, errMsg, parentId, outGroupId) : false;
 }
 
-bool Model3DWidget::appendSegments(const QString& filePath, QString* errMsg)
+bool Model3DWidget::loadPlyModel(const QString& filePath, QString* errMsg
+	, int parentId, int* outGroupId)
 {
-	return m_view ? m_view->appendSegments(filePath, errMsg) : false;
+	return m_view ? m_view->loadPlyModel(filePath, errMsg, parentId, outGroupId) : false;
 }
 
 void Model3DWidget::clearAll()
@@ -189,60 +219,49 @@ void Model3DWidget::clearAll()
 	}
 }
 
-void Model3DView::getModel(std::vector<ld::Triangle3D>& triangles
-	, std::vector<ld::LineSegment>& segments
-	, std::vector<ld::Point3D>& points) const
+void Model3DView::getModel(OUT JH::Model& model) const
 {
-	triangles = m_triangles;
-	segments = m_segments;
-	points = m_points;
+	model.Clear();
+
+	//聚合当前可见分组的几何数据
+	for (const auto& group : m_groups)
+	{
+		if (!group.visible)
+		{
+			continue;
+		}
+
+		model.AppendModel(group.model);
+	}
 }
 
-bool Model3DWidget::getModel(std::vector<ld::Triangle3D>& triangles
-	, std::vector<ld::LineSegment>& segments
-	, std::vector<ld::Point3D>& points) const
+bool Model3DWidget::getModel(OUT JH::Model& model) const
 {
 	if (m_view == nullptr)
 	{
 		return false;
 	}
 
-	m_view->getModel(triangles, segments, points);
+	m_view->getModel(model);
 	return true;
 }
 
-bool Model3DView::setModel(const std::vector<ld::Triangle3D>& triangles
-	, const std::vector<ld::LineSegment>& segments
-	, const std::vector<ld::Point3D>& points)
+bool Model3DView::setModel(const JH::Model& model
+	, int parentId, int* outGroupId)
 {
-	if (triangles.empty() && segments.empty() && points.empty())
-	{
-		return false;
-	}
-
-	m_triangles = triangles;
-	m_segments = segments;
-	m_points = points;
-
-	m_hasBbox = false;
-	updateBoundingBox();
-
-	m_needUpload = true;
-	resetView();
-	update();
-	return true;
+	//追加为一个新组，不覆盖已有模型
+	return addGroup(model, m_defaultShowEdge, parentId, outGroupId) != 0;
 }
 
-bool Model3DWidget::setModel(const std::vector<ld::Triangle3D>& triangles
-	, const std::vector<ld::LineSegment>& segments
-	, const std::vector<ld::Point3D>& points)
+bool Model3DWidget::setModel(const JH::Model& model
+	, int parentId, int* outGroupId)
 {
 	if (m_view == nullptr)
 	{
 		return false;
 	}
 
-	return m_view->setModel(triangles, segments, points);
+	return m_view->setModel(model, parentId, outGroupId);
 }
 
 void Model3DWidget::setShowModelEdges(bool show)
@@ -315,12 +334,14 @@ void Model3DView::releaseGLResources()
 	doneCurrent();
 }
 
-bool Model3DView::loadModel(const QString& filePath, QString* errMsg)
+bool Model3DView::loadStlModel(const QString& filePath, QString* errMsg
+	, int parentId, int* outGroupId)
 {
-	std::vector<ld::Triangle3D> triangles;
-	QByteArray path = filePath.toLocal8Bit();
-	int count = ld::StlFile::openStlFile(path.constData(), triangles);
-	if (count <= 0 || triangles.empty())
+	JH::Model model;
+	//algorithmBase 的文件接口按 UTF-8 解析路径
+	QByteArray path = filePath.toUtf8();
+	int count = JH::StlFile::openStlFile(path.constData(), model.triangles);
+	if (count <= 0 || model.IsEmpty())
 	{
 		if (errMsg)
 		{
@@ -329,26 +350,20 @@ bool Model3DView::loadModel(const QString& filePath, QString* errMsg)
 		return false;
 	}
 
-	m_triangles.swap(triangles);
-
-	m_hasBbox = false;
-	updateBoundingBox();
-
-	m_needUpload = true;
-	resetView();
-	update();
-	return true;
+	//追加为一个新组，不覆盖已有模型
+	return addGroup(model, m_defaultShowEdge, parentId, outGroupId, filePath) != 0;
 }
 
-bool Model3DView::appendSegments(const QString& filePath, QString* errMsg)
+bool Model3DView::loadPlyModel(const QString& filePath, QString* errMsg
+	, int parentId, int* outGroupId)
 {
-	QByteArray path = filePath.toLocal8Bit();
+	//algorithmBase 的文件接口按 UTF-8 解析路径
+	QByteArray path = filePath.toUtf8();
 
-	std::vector<ld::Point3D> points;
-	std::vector<ld::LineSegment> segments;
-	ld::PlyFile::readPlyFile(path.constData(), points, segments);
+	JH::Model model;
+	JH::PlyFile::readPlyFile(path.constData(), model);
 
-	if (points.empty() && segments.empty())
+	if (model.IsEmpty())
 	{
 		if (errMsg)
 		{
@@ -357,14 +372,8 @@ bool Model3DView::appendSegments(const QString& filePath, QString* errMsg)
 		return false;
 	}
 
-	m_points.insert(m_points.end(), points.begin(), points.end());
-	m_segments.insert(m_segments.end(), segments.begin(), segments.end());
-
-	updateBoundingBox();
-
-	m_needUpload = true;
-	update();
-	return true;
+	//追加为一个新组
+	return addGroup(model, m_defaultShowEdge, parentId, outGroupId, filePath) != 0;
 }
 
 void Model3DView::clearAll()
@@ -376,19 +385,39 @@ void Model3DView::clearAll()
 		return;
 	}
 
-	m_triangles.clear();
-	m_segments.clear();
-	m_points.clear();
+	const bool hadGroups = !m_groups.isEmpty();
+	m_groups.clear();
+	m_groupTree.Clear();
+	m_drawRanges.clear();
 	m_hasBbox = false;
 	m_selection = SelectionInfo();
 	m_needUpload = true;
 	update();
+
+	if (hadGroups)
+	{
+		emit groupsChanged();
+	}
 }
 
 void Model3DView::setShowModelEdges(bool show)
 {
-	m_showModelEdges = show;
+	m_defaultShowEdge = show;
+	bool changed = false;
+	for (auto& group : m_groups)
+	{
+		if (group.showEdge != show)
+		{
+			group.showEdge = show;
+			changed = true;
+		}
+	}
+	m_needUpload = true;
 	update();
+	if (changed)
+	{
+		emit groupsChanged();
+	}
 }
 
 void Model3DView::setShowInfo(bool show)
@@ -403,7 +432,7 @@ void Model3DView::setShowInfo(bool show)
 
 void Model3DView::updateBoundingBox()
 {
-	auto addPoint = [this](const ld::Point3D& pt)
+	auto addPoint = [this](const JH::Point3D& pt)
 	{
 		QVector3D p(static_cast<float>(pt.x), static_cast<float>(pt.y), static_cast<float>(pt.z));
 		if (!m_hasBbox)
@@ -423,22 +452,30 @@ void Model3DView::updateBoundingBox()
 		}
 	};
 
-	for (size_t i = 0; i < m_triangles.size(); ++i)
+	//包围盒覆盖所有分组（含隐藏），保证视角复位时的取景稳定
+	for (const auto& group : m_groups)
 	{
-		addPoint(m_triangles[i].m_pointA);
-		addPoint(m_triangles[i].m_pointB);
-		addPoint(m_triangles[i].m_pointC);
-	}
 
-	for (size_t i = 0; i < m_segments.size(); ++i)
-	{
-		addPoint(m_segments[i].m_pointA);
-		addPoint(m_segments[i].m_pointB);
-	}
+		auto& triangles = group.model.triangles;
+		for (size_t i = 0; i < triangles.size(); ++i)
+		{
+			addPoint(triangles[i].m_pointA);
+			addPoint(triangles[i].m_pointB);
+			addPoint(triangles[i].m_pointC);
+		}
 
-	for (size_t i = 0; i < m_points.size(); ++i)
-	{
-		addPoint(m_points[i]);
+		auto& segments = group.model.segments;
+		for (size_t i = 0; i < segments.size(); ++i)
+		{
+			addPoint(segments[i].m_pointA);
+			addPoint(segments[i].m_pointB);
+		}
+
+		auto& points = group.model.points;
+		for (size_t i = 0; i < points.size(); ++i)
+		{
+			addPoint(points[i]);
+		}
 	}
 }
 
@@ -521,18 +558,30 @@ void Model3DView::resizeGL(int w, int h)
 void Model3DView::uploadAll()
 {
 	m_needUpload = false;
+	m_drawRanges.clear();
 
-	// 三角面模型
-	if (!m_triangles.empty())
+	std::vector<float> positions;	//三角面顶点位置（每个三角形 9 个 float）
+	std::vector<float> normals;		//三角面法线（每个三角形 9 个 float）
+	std::vector<float> linePos;		//线段顶点（每段 6 个 float）
+	std::vector<float> pointPos;	//点（每个点 3 个 float）
+
+	//聚合所有可见分组，并记录每组在全局 VBO 中的绘制范围
+	for (const auto& group : m_groups)
 	{
-		std::vector<float> positions;
-		std::vector<float> normals;
-		positions.reserve(m_triangles.size() * 9);
-		normals.reserve(m_triangles.size() * 9);
-
-		for (size_t i = 0; i < m_triangles.size(); ++i)
+		if (!group.visible)
 		{
-			const ld::Triangle3D& triangle = m_triangles[i];
+			continue;
+		}
+
+		GroupDrawRange range;
+		range.showEdge = group.showEdge;
+
+		range.triOffset = static_cast<int>(positions.size() / 3);
+
+		auto& triangles = group.model.triangles;
+		for (size_t i = 0; i < triangles.size(); ++i)
+		{
+			const JH::Triangle3D& triangle = triangles[i];
 			for (int k = 0; k < 3; ++k)
 			{
 				positions.push_back(static_cast<float>(triangle.m_points[k].x));
@@ -540,7 +589,7 @@ void Model3DView::uploadAll()
 				positions.push_back(static_cast<float>(triangle.m_points[k].z));
 			}
 
-			ld::Point3D normal = triangle.m_normal;
+			JH::Point3D normal = triangle.m_normal;
 			if (normal.mold() < 1e-9)
 			{
 				normal = triangle.calcNormal();
@@ -553,7 +602,38 @@ void Model3DView::uploadAll()
 				normals.push_back(static_cast<float>(normal.z));
 			}
 		}
+		range.triCount = static_cast<int>(triangles.size() * 3);
 
+		range.lineOffset = static_cast<int>(linePos.size() / 3);
+		auto& segments = group.model.segments;
+		for (size_t i = 0; i < segments.size(); ++i)
+		{
+			const JH::LineSegment& segment = segments[i];
+			linePos.push_back(static_cast<float>(segment.m_pointA.x));
+			linePos.push_back(static_cast<float>(segment.m_pointA.y));
+			linePos.push_back(static_cast<float>(segment.m_pointA.z));
+			linePos.push_back(static_cast<float>(segment.m_pointB.x));
+			linePos.push_back(static_cast<float>(segment.m_pointB.y));
+			linePos.push_back(static_cast<float>(segment.m_pointB.z));
+		}
+		range.lineCount = static_cast<int>(segments.size() * 2);
+
+		range.pointOffset = static_cast<int>(pointPos.size() / 3);
+		auto& points = group.model.points;
+		for (size_t i = 0; i < points.size(); ++i)
+		{
+			pointPos.push_back(static_cast<float>(points[i].x));
+			pointPos.push_back(static_cast<float>(points[i].y));
+			pointPos.push_back(static_cast<float>(points[i].z));
+		}
+		range.pointCount = static_cast<int>(points.size());
+
+		m_drawRanges.push_back(range);
+	}
+
+	// 三角面模型
+	if (!positions.empty())
+	{
 		if (!m_modelVao.isCreated())
 		{
 			m_modelVao.create();
@@ -582,22 +662,8 @@ void Model3DView::uploadAll()
 	}
 
 	// 线段
-	if (!m_segments.empty())
+	if (!linePos.empty())
 	{
-		std::vector<float> positions;
-		positions.reserve(m_segments.size() * 6);
-
-		for (size_t i = 0; i < m_segments.size(); ++i)
-		{
-			const ld::LineSegment& segment = m_segments[i];
-			positions.push_back(static_cast<float>(segment.m_pointA.x));
-			positions.push_back(static_cast<float>(segment.m_pointA.y));
-			positions.push_back(static_cast<float>(segment.m_pointA.z));
-			positions.push_back(static_cast<float>(segment.m_pointB.x));
-			positions.push_back(static_cast<float>(segment.m_pointB.y));
-			positions.push_back(static_cast<float>(segment.m_pointB.z));
-		}
-
 		if (!m_lineVao.isCreated())
 		{
 			m_lineVao.create();
@@ -609,7 +675,7 @@ void Model3DView::uploadAll()
 			m_lineVbo.create();
 		}
 		m_lineVbo.bind();
-		m_lineVbo.allocate(positions.data(), static_cast<int>(positions.size() * sizeof(float)));
+		m_lineVbo.allocate(linePos.data(), static_cast<int>(linePos.size() * sizeof(float)));
 		m_funcs->glEnableVertexAttribArray(0);
 		m_funcs->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
 
@@ -617,18 +683,8 @@ void Model3DView::uploadAll()
 	}
 
 	// 点
-	if (!m_points.empty())
+	if (!pointPos.empty())
 	{
-		std::vector<float> positions;
-		positions.reserve(m_points.size() * 3);
-
-		for (size_t i = 0; i < m_points.size(); ++i)
-		{
-			positions.push_back(static_cast<float>(m_points[i].x));
-			positions.push_back(static_cast<float>(m_points[i].y));
-			positions.push_back(static_cast<float>(m_points[i].z));
-		}
-
 		if (!m_pointVao.isCreated())
 		{
 			m_pointVao.create();
@@ -640,7 +696,7 @@ void Model3DView::uploadAll()
 			m_pointVbo.create();
 		}
 		m_pointVbo.bind();
-		m_pointVbo.allocate(positions.data(), static_cast<int>(positions.size() * sizeof(float)));
+		m_pointVbo.allocate(pointPos.data(), static_cast<int>(pointPos.size() * sizeof(float)));
 		m_funcs->glEnableVertexAttribArray(0);
 		m_funcs->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
 
@@ -657,16 +713,16 @@ void Model3DView::uploadAll()
 			buffer.release();
 		}
 	};
-	if (m_triangles.empty())
+	if (positions.empty())
 	{
 		releaseBuffer(m_modelPosVbo);
 		releaseBuffer(m_modelNormalVbo);
 	}
-	if (m_segments.empty())
+	if (linePos.empty())
 	{
 		releaseBuffer(m_lineVbo);
 	}
-	if (m_points.empty())
+	if (pointPos.empty())
 	{
 		releaseBuffer(m_pointVbo);
 	}
@@ -710,69 +766,131 @@ void Model3DView::paintGL()
 	//trackball.Apply：模型变换，而不是相机变换
 	QMatrix4x4 mvp = projection * view * m_trackball.matrix();
 
-	// 三角面模型
-	if (!m_triangles.empty())
+	// 三角面模型（按可见分组绘制，边线显示由各组的 showEdge 决定）
 	{
-		m_funcs->glEnable(GL_POLYGON_OFFSET_FILL);
-		m_funcs->glPolygonOffset(1.0f, 1.0f);
-		m_modelProgram.bind();
-		m_modelProgram.setUniformValue("uMVP", mvp);
-		m_modelProgram.setUniformValue("uModel", m_trackball.matrix());
-		m_modelProgram.setUniformValue("uColor", QVector3D(0.62f, 0.66f, 0.74f));
-		m_modelVao.bind();
-		m_funcs->glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(m_triangles.size() * 3));
-		m_modelVao.release();
-		m_modelProgram.release();
-		m_funcs->glDisable(GL_POLYGON_OFFSET_FILL);
+		bool hasTri = false;
+		bool hasEdge = false;
+		for (const auto& range : m_drawRanges)
+		{
+			if (range.triCount > 0)
+			{
+				hasTri = true;
+				if (range.showEdge)
+				{
+					hasEdge = true;
+				}
+			}
+		}
 
-		// 模型边线（仅三角面模型，单独加载的线段不受影响）
-		if (m_showModelEdges)
+		if (hasTri)
+		{
+			m_funcs->glEnable(GL_POLYGON_OFFSET_FILL);
+			m_funcs->glPolygonOffset(1.0f, 1.0f);
+			m_modelProgram.bind();
+			m_modelProgram.setUniformValue("uMVP", mvp);
+			m_modelProgram.setUniformValue("uModel", m_trackball.matrix());
+			m_modelProgram.setUniformValue("uColor", QVector3D(0.62f, 0.66f, 0.74f));
+			m_modelVao.bind();
+			for (const auto& range : m_drawRanges)
+			{
+				if (range.triCount > 0)
+				{
+					m_funcs->glDrawArrays(GL_TRIANGLES, range.triOffset, range.triCount);
+				}
+			}
+			m_modelVao.release();
+			m_modelProgram.release();
+			m_funcs->glDisable(GL_POLYGON_OFFSET_FILL);
+
+			// 模型边线（仅对 showEdge=true 的分组生效，不影响单独加载的线段）
+			if (hasEdge)
+			{
+				m_simpleProgram.bind();
+				m_simpleProgram.setUniformValue("uMVP", mvp);
+				m_simpleProgram.setUniformValue("uColor", QVector4D(0.05f, 0.05f, 0.05f, 1.0f));
+				m_simpleProgram.setUniformValue("uPointSize", 1.0f);
+				m_funcs->glLineWidth(1.0f);
+				if (m_polygonMode)
+				{
+					m_polygonMode(GL_FRONT_AND_BACK, GL_LINE);
+				}
+				m_modelVao.bind();
+				for (const auto& range : m_drawRanges)
+				{
+					if (range.showEdge && range.triCount > 0)
+					{
+						m_funcs->glDrawArrays(GL_TRIANGLES, range.triOffset, range.triCount);
+					}
+				}
+				m_modelVao.release();
+				if (m_polygonMode)
+				{
+					m_polygonMode(GL_FRONT_AND_BACK, GL_FILL);
+				}
+				m_simpleProgram.release();
+			}
+		}
+	}
+
+	// 线段（按可见分组绘制）
+	{
+		bool hasSeg = false;
+		for (const auto& range : m_drawRanges)
+		{
+			if (range.lineCount > 0)
+			{
+				hasSeg = true;
+				break;
+			}
+		}
+		if (hasSeg)
 		{
 			m_simpleProgram.bind();
 			m_simpleProgram.setUniformValue("uMVP", mvp);
-			m_simpleProgram.setUniformValue("uColor", QVector4D(0.05f, 0.05f, 0.05f, 1.0f));
+			m_simpleProgram.setUniformValue("uColor", QVector4D(1.0f, 0.82f, 0.15f, 1.0f));
 			m_simpleProgram.setUniformValue("uPointSize", 1.0f);
-			m_funcs->glLineWidth(1.0f);
-			if (m_polygonMode)
+			m_funcs->glLineWidth(1.5f);
+			m_lineVao.bind();
+			for (const auto& range : m_drawRanges)
 			{
-				m_polygonMode(GL_FRONT_AND_BACK, GL_LINE);
+				if (range.lineCount > 0)
+				{
+					m_funcs->glDrawArrays(GL_LINES, range.lineOffset, range.lineCount);
+				}
 			}
-			m_modelVao.bind();
-			m_funcs->glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(m_triangles.size() * 3));
-			m_modelVao.release();
-			if (m_polygonMode)
-			{
-				m_polygonMode(GL_FRONT_AND_BACK, GL_FILL);
-			}
+			m_lineVao.release();
 			m_simpleProgram.release();
 		}
 	}
 
-	// 线段
-	if (!m_segments.empty())
+	// 点（按可见分组绘制）
 	{
-		m_simpleProgram.bind();
-		m_simpleProgram.setUniformValue("uMVP", mvp);
-		m_simpleProgram.setUniformValue("uColor", QVector4D(1.0f, 0.82f, 0.15f, 1.0f));
-		m_simpleProgram.setUniformValue("uPointSize", 1.0f);
-		m_funcs->glLineWidth(1.5f);
-		m_lineVao.bind();
-		m_funcs->glDrawArrays(GL_LINES, 0, static_cast<int>(m_segments.size() * 2));
-		m_lineVao.release();
-		m_simpleProgram.release();
-	}
-
-	// 点
-	if (!m_points.empty())
-	{
-		m_simpleProgram.bind();
-		m_simpleProgram.setUniformValue("uMVP", mvp);
-		m_simpleProgram.setUniformValue("uColor", QVector4D(0.20f, 0.90f, 1.0f, 1.0f));
-		m_simpleProgram.setUniformValue("uPointSize", 4.0f);
-		m_pointVao.bind();
-		m_funcs->glDrawArrays(GL_POINTS, 0, static_cast<int>(m_points.size()));
-		m_pointVao.release();
-		m_simpleProgram.release();
+		bool hasPt = false;
+		for (const auto& range : m_drawRanges)
+		{
+			if (range.pointCount > 0)
+			{
+				hasPt = true;
+				break;
+			}
+		}
+		if (hasPt)
+		{
+			m_simpleProgram.bind();
+			m_simpleProgram.setUniformValue("uMVP", mvp);
+			m_simpleProgram.setUniformValue("uColor", QVector4D(0.20f, 0.90f, 1.0f, 1.0f));
+			m_simpleProgram.setUniformValue("uPointSize", 4.0f);
+			m_pointVao.bind();
+			for (const auto& range : m_drawRanges)
+			{
+				if (range.pointCount > 0)
+				{
+					m_funcs->glDrawArrays(GL_POINTS, range.pointOffset, range.pointCount);
+				}
+			}
+			m_pointVao.release();
+			m_simpleProgram.release();
+		}
 	}
 
 	// 选中信息高亮：面片三条边加宽、选中点加宽加亮
@@ -1109,7 +1227,17 @@ void Model3DView::reportSelection(const SelectionInfo& selection)
 
 bool Model3DView::pickModelPoint(const QPoint& pos, QVector3D& point, SelectionInfo* selection) const
 {
-	if ((m_triangles.empty() && m_points.empty()) || width() <= 0 || height() <= 0)
+	//统计可见分组是否有可拾取数据
+	bool hasPickable = false;
+	for (const auto& group : m_groups)
+	{
+		if (group.visible && (!group.model.triangles.empty() || !group.model.points.empty()))
+		{
+			hasPickable = true;
+			break;
+		}
+	}
+	if (!hasPickable || width() <= 0 || height() <= 0)
 	{
 		return false;
 	}
@@ -1149,62 +1277,86 @@ bool Model3DView::pickModelPoint(const QPoint& pos, QVector3D& point, SelectionI
 
 	//点和面片统一按射线距离比较，取最近者，避免选中被遮挡的远景元素
 	float bestT = 1e30f;
+	const ModelGroup* bestTriGroup = nullptr;
 	int bestTriangle = -1;
+	const ModelGroup* bestPtGroup = nullptr;
 	int bestPointIndex = -1;
 
-	//面片候选：射线与三角面求交
-	for (size_t i = 0; i < m_triangles.size(); ++i)
+	//面片候选：射线与三角面求交（遍历所有可见分组）
+	for (const auto& group : m_groups)
 	{
-		const ld::Triangle3D& triangle = m_triangles[i];
-		QVector3D v0(static_cast<float>(triangle.m_pointA.x), static_cast<float>(triangle.m_pointA.y), static_cast<float>(triangle.m_pointA.z));
-		QVector3D v1(static_cast<float>(triangle.m_pointB.x), static_cast<float>(triangle.m_pointB.y), static_cast<float>(triangle.m_pointB.z));
-		QVector3D v2(static_cast<float>(triangle.m_pointC.x), static_cast<float>(triangle.m_pointC.y), static_cast<float>(triangle.m_pointC.z));
-
-		float t = 0.0f;
-		if (rayTriangle(nearPoint, rayDir, v0, v1, v2, t) && t < bestT)
+		if (!group.visible)
 		{
-			bestT = t;
-			bestTriangle = static_cast<int>(i);
-			bestPointIndex = -1;
+			continue;
+		}
+
+		auto& triangles = group.model.triangles;
+		for (size_t i = 0; i < triangles.size(); ++i)
+		{
+			const JH::Triangle3D& triangle = triangles[i];
+			QVector3D v0(static_cast<float>(triangle.m_pointA.x), static_cast<float>(triangle.m_pointA.y), static_cast<float>(triangle.m_pointA.z));
+			QVector3D v1(static_cast<float>(triangle.m_pointB.x), static_cast<float>(triangle.m_pointB.y), static_cast<float>(triangle.m_pointB.z));
+			QVector3D v2(static_cast<float>(triangle.m_pointC.x), static_cast<float>(triangle.m_pointC.y), static_cast<float>(triangle.m_pointC.z));
+
+			float t = 0.0f;
+			if (rayTriangle(nearPoint, rayDir, v0, v1, v2, t) && t < bestT)
+			{
+				bestT = t;
+				bestTriGroup = &group;
+				bestTriangle = static_cast<int>(i);
+				bestPtGroup = nullptr;
+				bestPointIndex = -1;
+			}
 		}
 	}
 
-	//点候选：屏幕距离阈值内的点，按其沿射线的深度参与比较
+	//点候选：屏幕距离阈值内的点，按其沿射线的深度参与比较（遍历所有可见分组）
 	const float kPointPickRadius = 6.0f;	//像素
-	for (size_t i = 0; i < m_points.size(); ++i)
+	for (const auto& group : m_groups)
 	{
-		const ld::Point3D& pt = m_points[i];
-		QVector3D localPoint(static_cast<float>(pt.x), static_cast<float>(pt.y), static_cast<float>(pt.z));
-
-		QVector4D clip = mvp * QVector4D(localPoint, 1.0f);
-		if (clip.w() <= 0.0f)
+		if (!group.visible)
 		{
 			continue;
 		}
 
-		float sx = (clip.x() / clip.w() * 0.5f + 0.5f) * width();
-		float sy = (0.5f - clip.y() / clip.w() * 0.5f) * height();
-		float dx = sx - pos.x();
-		float dy = sy - pos.y();
-		if (dx * dx + dy * dy > kPointPickRadius * kPointPickRadius)
+		auto& points = group.model.points;
+		for (size_t i = 0; i < points.size(); ++i)
 		{
-			continue;
-		}
+			const JH::Point3D& pt = points[i];
+			QVector3D localPoint(static_cast<float>(pt.x), static_cast<float>(pt.y), static_cast<float>(pt.z));
 
-		float t = QVector3D::dotProduct(localPoint - nearPoint, rayDir);
-		if (t <= 0.0f || t >= bestT)
-		{
-			continue;
-		}
+			QVector4D clip = mvp * QVector4D(localPoint, 1.0f);
+			if (clip.w() <= 0.0f)
+			{
+				continue;
+			}
 
-		bestT = t;
-		bestPointIndex = static_cast<int>(i);
-		bestTriangle = -1;
+			float sx = (clip.x() / clip.w() * 0.5f + 0.5f) * width();
+			float sy = (0.5f - clip.y() / clip.w() * 0.5f) * height();
+			float dx = sx - pos.x();
+			float dy = sy - pos.y();
+			if (dx * dx + dy * dy > kPointPickRadius * kPointPickRadius)
+			{
+				continue;
+			}
+
+			float t = QVector3D::dotProduct(localPoint - nearPoint, rayDir);
+			if (t <= 0.0f || t >= bestT)
+			{
+				continue;
+			}
+
+			bestT = t;
+			bestPtGroup = &group;
+			bestPointIndex = static_cast<int>(i);
+			bestTriGroup = nullptr;
+			bestTriangle = -1;
+		}
 	}
 
-	if (bestPointIndex >= 0)
+	if (bestPtGroup != nullptr && bestPointIndex >= 0)
 	{
-		const ld::Point3D& pt = m_points[bestPointIndex];
+		const JH::Point3D& pt = bestPtGroup->model.points[bestPointIndex];
 		point = QVector3D(static_cast<float>(pt.x), static_cast<float>(pt.y), static_cast<float>(pt.z));
 		if (selection)
 		{
@@ -1215,10 +1367,10 @@ bool Model3DView::pickModelPoint(const QPoint& pos, QVector3D& point, SelectionI
 		return true;
 	}
 
-	if (bestTriangle >= 0)
+	if (bestTriGroup != nullptr && bestTriangle >= 0)
 	{
 		//双击命中面片时，以该面片的重心作为对齐点，使整个面片居中到原点
-		const ld::Triangle3D& triangle = m_triangles[bestTriangle];
+		const JH::Triangle3D& triangle = bestTriGroup->model.triangles[bestTriangle];
 		point = QVector3D(
 			static_cast<float>((triangle.m_pointA.x + triangle.m_pointB.x + triangle.m_pointC.x) / 3.0),
 			static_cast<float>((triangle.m_pointA.y + triangle.m_pointB.y + triangle.m_pointC.y) / 3.0),
@@ -1235,4 +1387,676 @@ bool Model3DView::pickModelPoint(const QPoint& pos, QVector3D& point, SelectionI
 		return true;
 	}
 	return false;
+}
+
+namespace
+{
+	/**
+	 * 拖入内容中是否包含受支持的文件(stl/ply)
+	 */
+	bool hasSupportedDropFile(const QMimeData* mimeData)
+	{
+		if (mimeData == nullptr || !mimeData->hasUrls())
+		{
+			return false;
+		}
+
+		for (const QUrl& url : mimeData->urls())
+		{
+			if (!url.isLocalFile())
+			{
+				continue;
+			}
+
+			const QString suffix = QFileInfo(url.toLocalFile()).suffix().toLower();
+			if (suffix == "stl" || suffix == "ply")
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+}
+
+/**
+ * 加载拖拽进入窗口的文件：stl 作为三角面模型，ply 作为线段与点
+ */
+void Model3DView::loadDroppedFiles(const QMimeData* mimeData)
+{
+	if (mimeData == nullptr)
+	{
+		return;
+	}
+
+	for (const QUrl& url : mimeData->urls())
+	{
+		if (!url.isLocalFile())
+		{
+			continue;
+		}
+
+		const QString filePath = url.toLocalFile();
+		const QString suffix = QFileInfo(filePath).suffix().toLower();
+		if (suffix != "stl" && suffix != "ply")
+		{
+			continue;
+		}
+
+		QString errMsg;
+		const bool loadOk = (suffix == "stl")
+			? loadStlModel(filePath, &errMsg)
+			: loadPlyModel(filePath, &errMsg);
+		if (!loadOk && m_ownerUi != nullptr)
+		{
+			m_ownerUi->WriteLog("拖拽加载%s失败:%s,%s\n"
+				, suffix.toUtf8().constData()
+				, filePath.toUtf8().constData()
+				, errMsg.toUtf8().constData());
+		}
+	}
+}
+
+namespace
+{
+	//在纯 ID 层级树中查找节点
+	OssJson* findTreeNode(OssJson& nodes, int id)
+	{
+		if (nodes.ValueType() != JSON_ARRAY_VAL)
+		{
+			return nullptr;
+		}
+		for (int i = 0; i < nodes.Size(); ++i)
+		{
+			OssJson& node = nodes[i];
+			if (node["id"].asInt() == id)
+			{
+				return &node;
+			}
+			if (OssJson* found = findTreeNode(node["children"], id))
+			{
+				return found;
+			}
+		}
+		return nullptr;
+	}
+
+	const OssJson* findTreeNode(const OssJson& nodes, int id)
+	{
+		if (nodes.ValueType() != JSON_ARRAY_VAL)
+		{
+			return nullptr;
+		}
+		for (int i = 0; i < nodes.Size(); ++i)
+		{
+			const OssJson& node = nodes[i];
+			if (node["id"].asInt() == id)
+			{
+				return &node;
+			}
+			if (const OssJson* found = findTreeNode(node["children"], id))
+			{
+				return found;
+			}
+		}
+		return nullptr;
+	}
+
+	//parentId 为 0 时返回根数组，否则返回其父节点的 children 数组
+	OssJson* findChildArray(OssJson& tree, int parentId)
+	{
+		if (parentId == 0)
+		{
+			return &tree;
+		}
+		OssJson* parent = findTreeNode(tree, parentId);
+		return parent != nullptr ? &(*parent)["children"] : nullptr;
+	}
+
+	int findTreeParentId(const OssJson& nodes, int id, int parentId = 0)
+	{
+		if (nodes.ValueType() != JSON_ARRAY_VAL)
+		{
+			return -1;
+		}
+		for (int i = 0; i < nodes.Size(); ++i)
+		{
+			const OssJson& node = nodes[i];
+			const int nodeId = node["id"].asInt();
+			if (nodeId == id)
+			{
+				return parentId;
+			}
+			const int foundParent = findTreeParentId(node["children"], id, nodeId);
+			if (foundParent >= 0)
+			{
+				return foundParent;
+			}
+		}
+		return -1;
+	}
+
+	bool treeContains(const OssJson& node, int id)
+	{
+		if (node["id"].asInt() == id)
+		{
+			return true;
+		}
+		const OssJson& children = node["children"];
+		if (children.ValueType() != JSON_ARRAY_VAL)
+		{
+			return false;
+		}
+		for (int i = 0; i < children.Size(); ++i)
+		{
+			if (treeContains(children[i], id))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+}
+
+//收集节点及其全部子节点的 ID
+void collectTreeNodeIds(const OssJson& node, std::vector<int>& ids)
+{
+	const int id = node["id"].asInt();
+	if (id > 0)
+	{
+		ids.push_back(id);
+	}
+	const OssJson& children = node["children"];
+	if (children.ValueType() != JSON_ARRAY_VAL)
+	{
+		return;
+	}
+	for (int i = 0; i < children.Size(); ++i)
+	{
+		collectTreeNodeIds(children[i], ids);
+	}
+}
+
+/**
+ * 追加一个分组，返回新分组 ID（失败返回 0）
+ */
+int Model3DView::addGroup(const JH::Model& model, bool showEdge
+	, int parentId, int* outGroupId, const QString& path)
+{
+	if (model.IsEmpty())
+	{
+		return 0;
+	}
+
+	//父分组指向不存在的分组时，按顶级处理（避免出现游离节点）
+	if (parentId != 0 && findGroup(parentId) == nullptr)
+	{
+		parentId = 0;
+	}
+
+	ModelGroup group;
+	group.id = m_nextGroupId++;
+	group.name = QString("组 %1").arg(group.id);
+	group.visible = true;
+	group.showEdge = showEdge;
+	group.path = path;
+	group.model = model;
+
+	const int newId = group.id;
+	const bool wasEmpty = m_groups.isEmpty();
+	m_groups.insert(newId, group);
+
+	//层级树只记录 ID，模型数据与属性均通过 ID 从哈希映射获取
+	OssJson node;
+	node["id"] = static_cast<long>(newId);
+	findChildArray(m_groupTree, parentId)->Push(node);
+
+	if (outGroupId != nullptr)
+	{
+		*outGroupId = newId;
+	}
+
+	m_hasBbox = false;
+	updateBoundingBox();
+
+	m_needUpload = true;
+	if (wasEmpty)
+	{
+		//首次加载时复位视角，后续追加保持当前视角不跳动
+		resetView();
+	}
+	update();
+
+	emit groupsChanged();
+	return newId;
+}
+
+ModelGroup* Model3DView::findGroup(int id)
+{
+	auto it = m_groups.find(id);
+	return it != m_groups.end() ? &it.value() : nullptr;
+}
+
+const ModelGroup* Model3DView::findGroup(int id) const
+{
+	auto it = m_groups.constFind(id);
+	return it != m_groups.constEnd() ? &it.value() : nullptr;
+}
+
+bool Model3DView::wouldCreateCycle(int id, int newParentId) const
+{
+	if (newParentId == 0)
+	{
+		return false;
+	}
+	const OssJson* moving = findTreeNode(m_groupTree, id);
+	//新父节点位于移动子树内（含其自身）时会形成环
+	return moving == nullptr || treeContains(*moving, newParentId);
+}
+
+void Model3DView::writeGroupNode(OssJson& arr, const OssJson& nodes) const
+{
+	if (nodes.ValueType() != JSON_ARRAY_VAL)
+	{
+		return;
+	}
+	for (int i = 0; i < nodes.Size(); ++i)
+	{
+		const OssJson& source = nodes[i];
+		const ModelGroup* group = findGroup(source["id"].asInt());
+		if (group == nullptr)
+		{
+			continue;
+		}
+
+		OssJson node;
+		node["id"] = static_cast<long>(group->id);
+		QByteArray nameUtf8 = group->name.toUtf8();
+		node["name"] = nameUtf8.constData();
+		node["visible"] = group->visible;
+		node["showEdge"] = group->showEdge;
+		QByteArray pathUtf8 = group->path.toUtf8();
+		node["path"] = pathUtf8.constData();
+		writeGroupNode(node["children"], source["children"]);
+		arr.Push(node);
+	}
+}
+
+/**
+ * 设置指定分组的属性（visible/showEdge/parentId 为 nullptr 表示不修改该项）
+ */
+bool Model3DView::setGroupAttribute(int id, const bool* visible, const bool* showEdge
+	, const int* parentId, const QString* name)
+{
+	ModelGroup* target = findGroup(id);
+	if (target == nullptr)
+	{
+		return false;
+	}
+
+	//先校验父分组合法性：非法则整体拒绝，不做任何修改
+	if (parentId != nullptr && *parentId != 0
+		&& (findGroup(*parentId) == nullptr || wouldCreateCycle(id, *parentId)))
+	{
+		return false;
+	}
+	const bool parentChanged = parentId != nullptr
+		&& findTreeParentId(m_groupTree, id) != *parentId;
+
+	bool changed = false;
+	if (visible != nullptr && target->visible != *visible)
+	{
+		target->visible = *visible;
+		changed = true;
+	}
+	if (showEdge != nullptr && target->showEdge != *showEdge)
+	{
+		target->showEdge = *showEdge;
+		changed = true;
+	}
+	if (name != nullptr && target->name != *name)
+	{
+		target->name = *name;
+		changed = true;
+	}
+
+	if (parentChanged)
+	{
+		//moveGroup 统一更新界面并发出一次分组变更通知
+		return moveGroup(id, *parentId, 0);
+	}
+	if (changed)
+	{
+		m_needUpload = true;
+		update();
+		emit groupsChanged();
+	}
+	return true;
+}
+
+/**
+ * 移动 JSON 层级节点：修改父节点，并把整个子树插到同级指定位置
+ */
+bool Model3DView::moveGroup(int id, int parentId, int beforeId)
+{
+	OssJson* moving = findTreeNode(m_groupTree, id);
+	if (moving == nullptr || findGroup(id) == nullptr)
+	{
+		return false;
+	}
+
+	const int oldParentId = findTreeParentId(m_groupTree, id);
+	if (parentId < 0)
+	{
+		parentId = oldParentId;
+	}
+	//父分组必须存在且不能成环
+	if (parentId != 0 && (findGroup(parentId) == nullptr || wouldCreateCycle(id, parentId)))
+	{
+		return false;
+	}
+	if (beforeId == id)
+	{
+		return true;
+	}
+	//beforeId 必须是与新父分组同级的分组，否则排到该级最后
+	if (beforeId > 0 && (findGroup(beforeId) == nullptr
+		|| findTreeParentId(m_groupTree, beforeId) != parentId))
+	{
+		beforeId = 0;
+	}
+
+	OssJson* source = findChildArray(m_groupTree, oldParentId);
+	int sourceIndex = -1;
+	if (source != nullptr)
+	{
+		for (int i = 0; i < source->Size(); ++i)
+		{
+			if ((*source)[i]["id"].asInt() == id)
+			{
+				sourceIndex = i;
+				break;
+			}
+		}
+	}
+	if (sourceIndex < 0)
+	{
+		return false;
+	}
+
+	//MoveElement 连续跨层级操作会损坏嵌套节点，改用深复制 + Remove/Push 保证子树完整
+	OssJson movingCopy = *moving;
+	source->Remove(sourceIndex);
+
+	OssJson* destination = findChildArray(m_groupTree, parentId);
+	if (destination == nullptr)
+	{
+		return false;
+	}
+	if (beforeId == 0)
+	{
+		destination->Push(movingCopy);
+	}
+	else
+	{
+		//重建目标同级数组，把子树插到 beforeId 之前
+		OssJson rebuilt;
+		bool inserted = false;
+		for (int i = 0; i < destination->Size(); ++i)
+		{
+			const OssJson& sibling = (*destination)[i];
+			if (sibling["id"].asInt() == beforeId)
+			{
+				rebuilt.Push(movingCopy);
+				inserted = true;
+			}
+			rebuilt.Push(sibling);
+		}
+		if (!inserted)
+		{
+			rebuilt.Push(movingCopy);
+		}
+		*destination = rebuilt;
+	}
+
+	m_needUpload = true;
+	update();
+	emit groupsChanged();
+	return true;
+}
+
+/**
+ * 移除分组：连同其全部子分组一起从层级树与哈希映射中删除
+ */
+bool Model3DView::removeGroup(int id)
+{
+	OssJson* node = findTreeNode(m_groupTree, id);
+	if (node == nullptr || findGroup(id) == nullptr)
+	{
+		return false;
+	}
+
+	const int parentId = findTreeParentId(m_groupTree, id);
+	OssJson* siblings = findChildArray(m_groupTree, parentId);
+	if (siblings == nullptr)
+	{
+		return false;
+	}
+
+	//先收集整棵子树的 ID，再删除层级节点，最后清理对应的模型数据
+	std::vector<int> removedIds;
+	collectTreeNodeIds(*node, removedIds);
+
+	int index = -1;
+	for (int i = 0; i < siblings->Size(); ++i)
+	{
+		if ((*siblings)[i]["id"].asInt() == id)
+		{
+			index = i;
+			break;
+		}
+	}
+	if (index < 0)
+	{
+		return false;
+	}
+	siblings->Remove(index);
+
+	for (int removedId : removedIds)
+	{
+		m_groups.remove(removedId);
+	}
+
+	m_hasBbox = false;
+	updateBoundingBox();
+	m_selection = SelectionInfo();
+	m_needUpload = true;
+	update();
+	emit groupsChanged();
+	return true;
+}
+
+/**
+ * 获取全部分组信息，按层级写入 out["groups"]（每个节点含 children 数组递归嵌套）
+ */
+void Model3DView::getProjectInfo(OssJson& out) const
+{
+	out.Clear();
+	writeGroupNode(out["groups"], m_groupTree);
+}
+
+/**
+ * 把所有分组按组名称保存到指定目录：三角面存为 stl，线段/点存为 ply
+ */
+int Model3DView::saveAllGroups(const QString& dir, QString* errMsg) const
+{
+	if (dir.isEmpty())
+	{
+		if (errMsg)
+		{
+			*errMsg = "save dir is empty";
+		}
+		return 0;
+	}
+
+	QDir outDir(dir);
+	if (!outDir.exists() && !outDir.mkpath("."))
+	{
+		if (errMsg)
+		{
+			*errMsg = QString("create dir failed:%1").arg(dir);
+		}
+		return 0;
+	}
+
+	int savedCount = 0;
+	QStringList usedNames;
+	for (const auto& group : m_groups)
+	{
+		if (group.model.triangles.empty() && group.model.segments.empty() && group.model.points.empty())
+		{
+			continue;
+		}
+
+		//以组名称作为文件名，去掉文件名非法字符；同名分组追加 id 避免互相覆盖
+		QString baseName = group.name.trimmed();
+		if (baseName.isEmpty())
+		{
+			baseName = QString("组 %1").arg(group.id);
+		}
+		baseName.replace(QRegularExpression("[\\\\/:*?\"<>|]"), "_");
+		if (usedNames.contains(baseName))
+		{
+			baseName = QString("%1_%2").arg(baseName).arg(group.id);
+		}
+		usedNames.append(baseName);
+
+		//algorithmBase 的文件接口按 UTF-8 解析路径（不能用 toLocal8Bit，否则中文名打不开）
+		if (!group.model.triangles.empty())
+		{
+			const QString path = outDir.filePath(baseName + ".stl");
+			JH::StlFile::saveStlFile(path.toUtf8().constData(), group.model.triangles);
+			if (QFileInfo(path).size() > 0)
+			{
+				++savedCount;
+			}
+		}
+		if (!group.model.segments.empty() || !group.model.points.empty())
+		{
+			const QString path = outDir.filePath(baseName + ".ply");
+			//PlyFile 没有点+线段的合并写接口：有线段时写线段（顶点即端点），否则只写点
+			if (!group.model.segments.empty())
+			{
+				JH::PlyFile::saveToPlyFile(group.model.segments, path.toUtf8().constData());
+			}
+			else
+			{
+				JH::PlyFile::saveToPlyFile(group.model.points, path.toUtf8().constData());
+			}
+			if (QFileInfo(path).size() > 0)
+			{
+				++savedCount;
+			}
+		}
+	}
+	return savedCount;
+}
+
+int Model3DWidget::saveAllGroups(const QString& dir, QString* errMsg) const
+{
+	return m_view != nullptr ? m_view->saveAllGroups(dir, errMsg) : 0;
+}
+
+bool Model3DWidget::setGroupAttribute(int id, const bool* visible, const bool* showEdge
+	, const int* parentId, const QString* name)
+{
+	return m_view != nullptr ? m_view->setGroupAttribute(id, visible, showEdge, parentId, name) : false;
+}
+
+bool Model3DWidget::moveGroup(int id, int parentId, int beforeId)
+{
+	return m_view != nullptr ? m_view->moveGroup(id, parentId, beforeId) : false;
+}
+
+bool Model3DWidget::removeGroup(int id)
+{
+	return m_view != nullptr ? m_view->removeGroup(id) : false;
+}
+
+void Model3DWidget::getProjectInfo(OssJson& out) const
+{
+	if (m_view != nullptr)
+	{
+		m_view->getProjectInfo(out);
+	}
+}
+
+void Model3DWidget::dragEnterEvent(QDragEnterEvent* event)
+{
+	if (m_dragEnabled && hasSupportedDropFile(event->mimeData()))
+	{
+		event->acceptProposedAction();
+		return;
+	}
+
+	event->ignore();
+}
+
+void Model3DWidget::dropEvent(QDropEvent* event)
+{
+	if (!m_dragEnabled || !hasSupportedDropFile(event->mimeData()))
+	{
+		event->ignore();
+		return;
+	}
+
+	if (m_view)
+	{
+		m_view->loadDroppedFiles(event->mimeData());
+	}
+	event->acceptProposedAction();
+}
+
+/**
+ * 过滤内部 GL 容器上的拖拽事件：stl 作为模型，ply 作为线段与点
+ */
+bool Model3DWidget::eventFilter(QObject* watched, QEvent* event)
+{
+	//未开启拖拽时完全忽略拖放事件
+	if (watched == m_container && m_dragEnabled)
+	{
+		if (event->type() == QEvent::DragEnter)
+		{
+			QDragEnterEvent* dragEvent = static_cast<QDragEnterEvent*>(event);
+			if (hasSupportedDropFile(dragEvent->mimeData()))
+			{
+				dragEvent->acceptProposedAction();
+				return true;
+			}
+		}
+		else if (event->type() == QEvent::DragMove)
+		{
+			QDragMoveEvent* dragEvent = static_cast<QDragMoveEvent*>(event);
+			if (hasSupportedDropFile(dragEvent->mimeData()))
+			{
+				dragEvent->acceptProposedAction();
+				return true;
+			}
+		}
+		else if (event->type() == QEvent::Drop)
+		{
+			QDropEvent* dropEvent = static_cast<QDropEvent*>(event);
+			if (hasSupportedDropFile(dropEvent->mimeData()))
+			{
+				if (m_view)
+				{
+					m_view->loadDroppedFiles(dropEvent->mimeData());
+				}
+				dropEvent->acceptProposedAction();
+				return true;
+			}
+		}
+	}
+
+	return QWidget::eventFilter(watched, event);
 }

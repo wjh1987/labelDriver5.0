@@ -88,6 +88,9 @@ add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
 	COMMAND ${CMAKE_COMMAND} -E copy_directory
 		"${CMAKE_CURRENT_LIST_DIR}/testData"
 		"$<TARGET_FILE_DIR:${TARGET_NAME}>/../testData"
+	COMMAND ${CMAKE_COMMAND} -E copy_directory
+		"${CMAKE_CURRENT_LIST_DIR}/img"
+		"$<TARGET_FILE_DIR:${TARGET_NAME}>/../img"
 	COMMENT "拷贝3DShow运行时依赖与测试数据"
 )
 
@@ -96,3 +99,5 @@ message(STATUS "PUBLISH_DIR dir:${PUBLISH_DIR}")
 install(TARGETS ${TARGET_NAME}
 	RUNTIME DESTINATION ${PUBLISH_DIR}/labelDriver5.0/examples/${os}/${platform}/$<CONFIG>/uis
 )
+
+addVersion(${TARGET_NAME} 5 0 0 ${TARGET_NAME})

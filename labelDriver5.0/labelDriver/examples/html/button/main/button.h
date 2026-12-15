@@ -6,6 +6,8 @@
 #include <QPushButton>
 #include <qlineedit.h>
 #include <QLabel>
+#include <QTimer>
+#include <QPixmap>
 
 
 //division
@@ -43,6 +45,17 @@ protected:
 	 */
 	virtual void resizeEvent(QResizeEvent* event) override;
 
+	/**
+	 *      绘制图标，图标铺满整个控件
+	 */
+	virtual void paintEvent(QPaintEvent* event) override;
+
+	/**
+	 *      鼠标进入/离开，控制提示的显示
+	 */
+	virtual void enterEvent(QEnterEvent* event) override;
+	virtual void leaveEvent(QEvent* event) override;
+
 public:
 	
 
@@ -57,9 +70,29 @@ public slots:
 	 */
 	void OnClicked();
 
+	/**
+	 *		鼠标停留达到提示延时，显示提示
+	 */
+	void OnTipTimeout();
+
+private:
+	/**
+	 *		按当前控件大小重新生成显示用的图标
+	 */
+	void updateScaledIcon();
+
+	/**
+	 *		取消提示
+	 */
+	void hideTips();
+
 private:
 	QPushButton* m_button = nullptr;
 	LabelDeviceBase* m_toDevice = nullptr;
+	QPixmap		m_icon;						//原始图标
+	QPixmap		m_scaledIcon;				//按控件大小缩放后的图标
+	QString		m_tips;						//提示内容
+	QTimer*		m_tipTimer = nullptr;		//提示延时定时器
 };
 
 

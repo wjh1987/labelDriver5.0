@@ -64,11 +64,6 @@ protected:
 
 private:
 	/**
-	 *		json 值转换为显示文本
-	 */
-	QString jsonValueToText(const OssJson& value) const;
-
-	/**
 	 *		选中项改变：向 to 指定的设备发送 toMsg 命令
 	 */
 	void onItemSelectionChanged();
@@ -80,4 +75,7 @@ private:
 
 	//程序修改选中项时抑制选中改变通知，避免回发命令
 	bool m_suppressSelectChanged = false;
+
+	std::vector<std::string>	m_showColumns;
+	std::vector<int>			m_showColumnWidths;
 };

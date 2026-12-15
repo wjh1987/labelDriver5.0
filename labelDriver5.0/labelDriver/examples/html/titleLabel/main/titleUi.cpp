@@ -43,7 +43,7 @@ bool TitleUi::DeviceInit(OssJson& initJson)
 		m_strTitle = title.asCString();
 	}
 
-	setTitle(title.asCString());
+	setTitle(m_strTitle.GetString());
 
 	return true;
 }

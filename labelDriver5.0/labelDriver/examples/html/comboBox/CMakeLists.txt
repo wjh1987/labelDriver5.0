@@ -71,3 +71,4 @@ install(TARGETS ${TARGET_NAME}
 )
 
 
+addVersion(${TARGET_NAME} 5 0 0 ${TARGET_NAME})

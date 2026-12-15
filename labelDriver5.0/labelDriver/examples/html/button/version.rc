@@ -1,0 +1,21 @@
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 5,0,0,0
+PRODUCTVERSION 5,0,0,0
+ 
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "button.ui"
+            VALUE "FileVersion", "5.0.0.0"
+            VALUE "InternalName", "button.ui"
+            VALUE "LegalCopyright", "Copyright (C) button."
+            VALUE "OriginalFilename", "button.ui"
+            VALUE "ProductName", "button.ui"
+			VALUE "ProductVersion", "5.0.0.0"
+        END
+    END
+END

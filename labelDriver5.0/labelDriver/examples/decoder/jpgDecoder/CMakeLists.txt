@@ -22,6 +22,9 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_RELEASE  ${CMAKE_CURRENT_LIST_DIR}/../../../b
 add_library(${TARGET_NAME} SHARED  ${LD_SRC} ${LD_INC})
 
 target_link_directories(${TARGET_NAME} PRIVATE ${thirdParty}/libjpeg/libjpeg-turbo/lib/${os}/${platform})
+# 第三方库只提供 Debug/Release 两套目录，RelWithDebInfo 等其余配置复用 Release 版
+target_link_directories(${TARGET_NAME} PRIVATE
+	$<IF:$<CONFIG:Debug>,${thirdParty}/libjpeg/libjpeg-turbo/lib/${os}/${platform}/Debug,${thirdParty}/libjpeg/libjpeg-turbo/lib/${os}/${platform}/Release>)
 
 target_link_libraries(${TARGET_NAME} PRIVATE ${LABEL_DRV_LIBS})
 target_link_libraries(${TARGET_NAME} PRIVATE optimized  ossLib debug  ossLibd )

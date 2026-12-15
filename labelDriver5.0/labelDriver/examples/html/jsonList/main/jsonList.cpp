@@ -128,7 +128,7 @@ int JsonList::OnShowListData(WParam wparam, LParam lparam)
 	}
 	for (int i = 0; i < iTitleCount; i++)
 	{
-		headerList << jsonValueToText(titles[i]);
+		headerList << titles[i].asCString();
 	}
 
 	//重建表格会清除选中项，抑制选中改变通知
@@ -170,7 +170,7 @@ int JsonList::OnShowListData(WParam wparam, LParam lparam)
 		int iCellCount = (rowData.ValueType() == JSON_ARRAY_VAL) ? rowData.Size() : 0;
 		for (int iCol = 0; iCol < iCellCount && iCol < iTitleCount; iCol++)
 		{
-			QTableWidgetItem* pItem = new QTableWidgetItem(jsonValueToText(rowData[iCol]));
+			QTableWidgetItem* pItem = new QTableWidgetItem(rowData[iCol].asCString());
 			pItem->setFlags(pItem->flags() & ~Qt::ItemIsEditable);
 			m_tableWidget->setItem(iRow, iCol + iOffset, pItem);
 		}
@@ -247,36 +247,7 @@ void JsonList::onItemSelectionChanged()
 	m_toDevice->SendCommand(pcToMsg, (WParam)&wparamJson, 0);
 }
 
-/**
- *		json 值转换为显示文本
- */
-QString JsonList::jsonValueToText(const OssJson& value) const
-{
-	switch (value.ValueType())
-	{
-	case JSON_STRING_VAL:
-	{
-		const char* pcText = value.asCString();
-		return QString::fromUtf8(pcText != nullptr ? pcText : "");
-	}
-	case JSON_INT_VAL:
-		return QString::number(value.asLong());
-	case JSON_DOUBLE_VAL:
-		return QString::number(value.asDouble());
-	case JSON_BOOLEAN_VAL:
-		return value.asBool() ? "true" : "false";
-	case JSON_NULL_VAL:
-		return QString();
-	default:
-	{
-		//数组、对象等类型直接转成 json 字符串显示
-		char acText[1024];
-		acText[0] = 0;
-		value.ToJsonString(acText, sizeof(acText));
-		return QString::fromUtf8(acText);
-	}
-	}
-}
+
 
 static OssVersion g_version = {
 	"V5.0.0.0",

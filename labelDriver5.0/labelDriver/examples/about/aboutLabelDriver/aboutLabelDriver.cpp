@@ -52,8 +52,17 @@ bool AboutUi::DeviceStart()
 
 		if (deviceDriverManage->SendRequestCommand("getAllDriverInfo", request, response) == MSG_OK)
 		{
+			WriteLog("getAllDriverInfo OK\n");
 			emit AddDriverInfoSignal(response);
 		}
+		else
+		{
+			WriteLog("getAllDriverInfo error\n");
+		}
+	}
+	else
+	{
+		WriteLog("deviceDriverManage id is nullptr:%s\n", "driverManage");
 	}
 
 	LabelDeviceBase* driverUiManage = GetDeviceById("uiDriverManage");
@@ -66,6 +75,14 @@ bool AboutUi::DeviceStart()
 		{
 			emit AddDriverInfoSignal(response);
 		}
+		else
+		{
+			WriteLog("getAllDriverInfo error\n");
+		}
+	}
+	else
+	{
+		WriteLog("driverUiManage id is nullptr:%s\n", "uiDriverManage");
 	}
 	
 	return LabelDeviceBase::DeviceStart();
@@ -114,6 +131,7 @@ void AboutUi::OnAddDriverInfo(OssJson driverInfos)
 	OssJson& versions = driverInfos["msg"]["driverInfos"];
 	if (versions.ValueType() != JSON_ARRAY_VAL)
 	{
+		WriteLog("OnAddDriverInfo versions valueType error:%d\n", versions.ValueType());
 		return;
 	}
 
